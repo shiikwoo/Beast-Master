@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini RPG Grid — GitHub Pages</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #14181f;
+      color: #e8edf2;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 12px;
+      padding: 16px;
+    }
+    canvas {
+      border: 3px solid #2e3a4d;
+      border-radius: 6px;
+      background: #000;
+      image-rendering: pixelated;
+      max-width: 100%;
+      height: auto;
+    }
+    .hud {
+      font-size: 14px;
+      color: #b0bccb;
+      text-align: center;
+    }
+    .hud kbd {
+      background: #232b38;
+      border: 1px solid #3c4a61;
+      border-radius: 4px;
+      padding: 1px 6px;
+      color: #fff;
+      font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="512" height="384"></canvas>
+  <div class="hud">
+    Mover: <kbd>WASD</kbd> ou <kbd>Setas</kbd> &nbsp;|&nbsp;
+    Batalha: <kbd>Enter</kbd> / <kbd>Espaço</kbd> para Atacar, <kbd>F</kbd> para Fugir
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    // --- Configurações de Grid ---
+    const TILE = 32;
+    const COLS = 16; // 16 * 32 = 512px
+    const ROWS = 12; // 12 * 32 = 384px
+
+    // Legenda do mapa:
+    // 0 = grama baixa (andável)
+    // 1 = árvore / parede (colisão)
+    // 2 = água (colisão)
+    // 3 = caminho de terra (andável)
+    // 4 = grama alta (encontro aleatório)
+    const MAP = [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,4,4,4,0,0,0,2,2,2,2,0,1],
+      [1,0,0,0,4,4,4,0,0,0,2,2,2,2,0,1],
+      [1,0,3,3,3,3,3,3,3,0,0,0,2,2,0,1],
+      [1,0,3,0,0,0,0,0,3,0,0,0,0,0,0,1],
+      [1,0,3,0,1,1,0,0,3,3,3,3,4,4,0,1],
+      [1,0,3,0,1,0,0,0,0,0,0,3,4,4,0,1],
+      [1,0,3,3,3,0,4,4,4,0,0,3,4,4,0,1],
+      [1,0,0,0,3,0,4,4,4,0,0,3,0,0,0,1],
+      [1,0,0,0,3,3,3,3,3,3,3,3,0,0,0,1],
+      [1,0,0,0,0,0,0,4,4,4,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ];
+
+    const SOLID_TILES = new Set([1, 2]);
+
+    // --- Estado do Jogo ---
+    let state = "OVERWORLD"; // "OVERWORLD" | "BATTLE"
+    let encounterText = "";
+    let enemy = null;
+
+    const player = {
+      gridX: 2,
+      gridY: 3,
+      x: 2 * TILE,
+      y: 3 * TILE,
+      targetX: 2 * TILE,
+      targetY: 3 * TILE,
+      moving: false,
+      dir: "down",
+      speed: 140, // px/seg
+      hp: 30,
+      maxHp: 30,
+    };
+
+    const keys = {};
+    window.addEventListener("keydown", (e) => {
+      keys[e.code] = true;
+
+      if (state === "BATTLE") {
+        if (e.code === "Enter" || e.code === "Space") {
+          handleBattleAttack();
+        } else if (e.code === "KeyF") {
+          state = "OVERWORLD";
+          enemy = null;
+        }
+      }
+    });
+    window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+    function canWalk(gx, gy) {
+      if (gx < 0 || gy < 0 || gx >= COLS || gy >= ROWS) return false;
+      return !SOLID_TILES.has(MAP[gy][gx]);
+    }
+
+    function tryMove(dx, dy, dir) {
+      player.dir = dir;
+      const nextX = player.gridX + dx;
+      const nextY = player.gridY + dy;
+      if (canWalk(nextX, nextY)) {
+        player.gridX = nextX;
+        player.gridY = nextY;
+        player.targetX = nextX * TILE;
+        player.targetY = nextY * TILE;
+        player.moving = true;
+      }
+    }
+
+    function startEncounter() {
+      const pool = [
+        { name: "Slime Verde", hp: 14, maxHp: 14, atk: 4 },
+        { name: "Morcego Sombrio", hp: 18, maxHp: 18, atk: 5 },
+        { name: "Lobo da Grama", hp: 22, maxHp: 22, atk: 6 },
+      ];
+      enemy = { ...pool[Math.floor(Math.random() * pool.length)] };
+      encounterText = `Um ${enemy.name} apareceu!`;
+      state = "BATTLE";
+    }
+
+    function handleBattleAttack() {
+      if (!enemy) return;
+      const dmg = Math.floor(Math.random() * 5) + 6;
+      enemy.hp = Math.max(0, enemy.hp - dmg);
+      if (enemy.hp === 0) {
+        encounterText = `Você derrotou ${enemy.name}!`;
+        setTimeout(() => {
+          state = "OVERWORLD";
+          enemy = null;
+        }, 700);
+        return;
+      }
+      const enemyDmg = Math.max(1, enemy.atk + Math.floor(Math.random() * 3) - 1);
+      player.hp = Math.max(0, player.hp - enemyDmg);
+      encounterText = `Causou ${dmg} de dano! ${enemy.name} revidou (${enemyDmg}).`;
+      if (player.hp === 0) {
+        player.hp = player.maxHp;
+        player.gridX = 2;
+        player.gridY = 3;
+        player.x = player.gridX * TILE;
+        player.y = player.gridY * TILE;
+        player.targetX = player.x;
+        player.targetY = player.y;
+        player.moving = false;
+        encounterText = "Você desmaiou e voltou ao início!";
+        setTimeout(() => {
+          state = "OVERWORLD";
+          enemy = null;
+        }, 900);
+      }
+    }
+
+    // --- Update ---
+    function update(dt) {
+      if (state !== "OVERWORLD") return;
+
+      if (!player.moving) {
+        if (keys["ArrowUp"] || keys["KeyW"]) tryMove(0, -1, "up");
+        else if (keys["ArrowDown"] || keys["KeyS"]) tryMove(0, 1, "down");
+        else if (keys["ArrowLeft"] || keys["KeyA"]) tryMove(-1, 0, "left");
+        else if (keys["ArrowRight"] || keys["KeyD"]) tryMove(1, 0, "right");
+      } else {
+        const step = player.speed * dt;
+        const dx = player.targetX - player.x;
+        const dy = player.targetY - player.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist <= step) {
+          player.x = player.targetX;
+          player.y = player.targetY;
+          player.moving = false;
+
+          // Checa grama alta após concluir o passo
+          if (MAP[player.gridY][player.gridX] === 4 && Math.random() < 0.22) {
+            startEncounter();
+          }
+        } else {
+          player.x += (dx / dist) * step;
+          player.y += (dy / dist) * step;
+        }
+      }
+    }
+
+    // --- Render ---
+    function drawTile(type, x, y) {
+      if (type === 0) {
+        ctx.fillStyle = "#5aa44f";
+        ctx.fillRect(x, y, TILE, TILE);
+      } else if (type === 1) {
+        ctx.fillStyle = "#2d5a27";
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = "#1e3d1a";
+        ctx.fillRect(x + 4, y + 4, TILE - 8, TILE - 10);
+      } else if (type === 2) {
+        ctx.fillStyle = "#2f7ac7";
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = "#5aa0e6";
+        ctx.fillRect(x + 6, y + 10, 10, 3);
+      } else if (type === 3) {
+        ctx.fillStyle = "#c9a66b";
+        ctx.fillRect(x, y, TILE, TILE);
+      } else if (type === 4) {
+        ctx.fillStyle = "#3f8236";
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = "#285921";
+        ctx.fillRect(x + 5, y + 6, 4, 10);
+        ctx.fillRect(x + 14, y + 12, 4, 12);
+        ctx.fillRect(x + 23, y + 5, 4, 11);
+      }
+    }
+
+    function drawPlayer() {
+      const px = Math.round(player.x);
+      const py = Math.round(player.y);
+      ctx.fillStyle = "#e63946"; // Corpo / boné
+      ctx.fillRect(px + 6, py + 4, 20, 22);
+      ctx.fillStyle = "#f1c27d"; // Rosto
+      ctx.fillRect(px + 8, py + 10, 16, 10);
+      ctx.fillStyle = "#111";    // Olhos
+      if (player.dir !== "up") {
+        const ox = player.dir === "left" ? -2 : player.dir === "right" ? 2 : 0;
+        ctx.fillRect(px + 11 + ox, py + 14, 3, 3);
+        ctx.fillRect(px + 18 + ox, py + 14, 3, 3);
+      }
+    }
+
+    function drawBattle() {
+      ctx.fillStyle = "#1b2432";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Inimigo
+      ctx.fillStyle = "#e76f51";
+      ctx.fillRect(320, 80, 96, 96);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 18px monospace";
+      ctx.fillText(enemy.name, 40, 80);
+      ctx.font = "14px monospace";
+      ctx.fillText(`HP: ${enemy.hp}/${enemy.maxHp}`, 40, 108);
+
+      // Jogador
+      ctx.fillStyle = "#e63946";
+      ctx.fillRect(90, 190, 72, 72);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(`Você — HP: ${player.hp}/${player.maxHp}`, 280, 230);
+
+      // Caixa de mensagem
+      ctx.fillStyle = "#0e131a";
+      ctx.fillRect(20, 290, canvas.width - 40, 74);
+      ctx.strokeStyle = "#8aa1c1";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(20, 290, canvas.width - 40, 74);
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "15px monospace";
+      ctx.fillText(encounterText, 36, 322);
+      ctx.fillStyle = "#9fb3d1";
+      ctx.font = "13px monospace";
+      ctx.fillText("[Enter / Espaço] Atacar   |   [F] Fugir", 36, 348);
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (state === "OVERWORLD") {
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            drawTile(MAP[r][c], c * TILE, r * TILE);
+          }
+        }
+        drawPlayer();
+      } else {
+        drawBattle();
+      }
+    }
+
+    // --- Loop principal ---
+    let lastTime = 0;
+    function loop(ts) {
+      const dt = Math.min(0.05, (ts - lastTime) / 1000);
+      lastTime = ts;
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
